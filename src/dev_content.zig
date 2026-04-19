@@ -68,7 +68,10 @@ pub const DevContentServer = struct {
             // Root path -> index.md
             return std.fs.path.join(self.allocator, &.{ self.content_dir, "index.md" }) catch return null;
         } else {
-            return std.fs.path.join(self.allocator, &.{ self.content_dir, rel_path, ".md" }) catch return null;
+            // Create filename with .md extension: content/rel_path.md
+            const with_ext = std.fmt.allocPrint(self.allocator, "{s}.md", .{rel_path}) catch return null;
+            defer self.allocator.free(with_ext);
+            return std.fs.path.join(self.allocator, &.{ self.content_dir, with_ext }) catch return null;
         }
     }
     
