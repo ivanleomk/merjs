@@ -41,6 +41,9 @@ pub const Watcher = struct {
     mutex: PthreadMutex,
     mtimes: std.StringHashMap(std.Io.Timestamp),
     io: std.Io,
+    /// Optional callback for route reloading
+    on_change_fn: ?*const fn (ctx: *anyopaque) void = null,
+    on_change_ctx: ?*anyopaque = null,
 
     pub fn init(allocator: std.mem.Allocator, watch_dir: []const u8) Watcher {
         return .{
@@ -50,7 +53,15 @@ pub const Watcher = struct {
             .mutex = .{},
             .mtimes = std.StringHashMap(std.Io.Timestamp).init(allocator),
             .io = runtime.io, // Use shared runtime.io instead of creating new Threaded
+            .on_change_fn = null,
+            .on_change_ctx = null,
         };
+    }
+    
+    /// Set a callback to be called when files change (for route reloading)
+    pub fn setOnChange(self: *Watcher, ctx: *anyopaque, callback: *const fn (ctx: *anyopaque) void) void {
+        self.on_change_ctx = ctx;
+        self.on_change_fn = callback;
     }
 
     pub fn deinit(self: *Watcher) void {
@@ -72,6 +83,14 @@ pub const Watcher = struct {
         for (self.clients.items) |c| c.notify();
         self.clients.clearRetainingCapacity();
     }
+    
+    fn triggerReload(self: *Watcher) void {
+        if (self.on_change_fn) |fn_ptr| {
+            if (self.on_change_ctx) |ctx| {
+                fn_ptr(ctx);
+            }
+        }
+    }
 
     /// Poll loop — run in a background thread.
     pub fn run(self: *Watcher) void {
@@ -80,31 +99,53 @@ pub const Watcher = struct {
             if (self.pollOnce()) {
                 log.info("change detected — reloading", .{});
                 self.broadcast();
+                self.triggerReload();
             }
         }
     }
 
     fn pollOnce(self: *Watcher) bool {
         var changed = false;
-        var dir = std.Io.Dir.cwd().openDir(self.io, self.watch_dir, .{ .iterate = true }) catch return false;
+        var dir = std.Io.Dir.cwd().openDir(self.io, self.watch_dir, .{ .iterate = true }) catch |err| {
+            log.err("pollOnce: cannot open '{s}' from current dir: {any}", .{ self.watch_dir, err });
+            return false;
+        };
         defer dir.close(self.io);
 
-        var walker = dir.walk(self.allocator) catch return false;
+        var walker = dir.walk(self.allocator) catch |err| {
+            log.err("pollOnce: walker failed: {any}", .{err});
+            return false;
+        };
         defer walker.deinit();
 
-        while (walker.next(self.io) catch null) |entry| {
+        while (true) {
+            const entry = walker.next(self.io) catch |err| {
+                log.err("pollOnce: walker.next failed: {any}", .{err});
+                break;
+            } orelse break;
+            
             if (entry.kind != .file) continue;
-            const stat = dir.statFile(self.io, entry.path, .{}) catch continue;
+            const stat = dir.statFile(self.io, entry.path, .{}) catch |err| {
+                log.debug("pollOnce: statFile failed for {s}: {any}", .{ entry.path, err });
+                continue;
+            };
             const mtime = stat.mtime;
 
-            if (self.mtimes.get(entry.path)) |prev| {
-                if (!std.meta.eql(mtime, prev)) {
-                    self.mtimes.put(entry.path, mtime) catch {};
+            const gop = self.mtimes.getOrPut(entry.path) catch |err| {
+                log.err("pollOnce: getOrPut failed: {any}", .{err});
+                continue;
+            };
+            
+            if (gop.found_existing) {
+                if (!std.meta.eql(mtime, gop.value_ptr.*)) {
+                    log.info("file changed: {s}", .{entry.path});
+                    gop.value_ptr.* = mtime;
                     changed = true;
                 }
             } else {
-                const key = self.allocator.dupe(u8, entry.path) catch continue;
-                self.mtimes.put(key, mtime) catch {};
+                log.info("new file: {s}", .{entry.path});
+                gop.key_ptr.* = self.allocator.dupe(u8, entry.path) catch continue;
+                gop.value_ptr.* = mtime;
             }
         }
         return changed;

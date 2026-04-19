@@ -25,6 +25,9 @@ pub const Router = struct {
     exact_map: std.StringHashMapUnmanaged(usize) = .{},
     /// Subset of routes containing dynamic segments (`:param`).
     dynamic_routes: []const Route = &.{},
+    /// Optional callback for dev mode route reloading
+    reload_fn: ?*const fn (ctx: *anyopaque) void = null,
+    reload_ctx: ?*anyopaque = null,
 
     pub fn init(allocator: std.mem.Allocator, routes: []const Route) Router {
         var router = Router{ .allocator = allocator, .routes = routes };
@@ -56,6 +59,15 @@ pub const Router = struct {
     pub fn deinit(self: *Router) void {
         self.exact_map.deinit(self.allocator);
         self.allocator.free(self.dynamic_routes);
+    }
+    
+    /// Trigger a reload (for dev mode hot-reload). Calls the registered callback if set.
+    pub fn reload(self: *Router) void {
+        if (self.reload_fn) |fn_ptr| {
+            if (self.reload_ctx) |ctx| {
+                fn_ptr(ctx);
+            }
+        }
     }
 
     /// Find a route by path (exact or dynamic match). Returns null if not found.

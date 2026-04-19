@@ -68,13 +68,13 @@ pub fn main(init: std.process.Init.Minimal) !void {
     }
 
     // File watcher (dev mode only).
-    var watcher = mer.Watcher.init(alloc, "app");
+    var watcher = mer.Watcher.init(alloc, "src/app");
     defer watcher.deinit();
 
     if (config.dev) {
         const wt = try std.Thread.spawn(.{}, mer.Watcher.run, .{&watcher});
         wt.detach();
-        log.info("hot reload active — watching app/", .{});
+        log.info("hot reload active — watching src/app/", .{});
     }
 
     var server = mer.Server.init(alloc, config, &router, if (config.dev) &watcher else null);

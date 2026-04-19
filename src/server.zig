@@ -11,6 +11,7 @@ const kuri_mod = @import("kuri.zig");
 const runtime = @import("runtime");
 const telemetry = mer.telemetry;
 const dev_mod = mer.dev;
+const dev_content = @import("dev_content.zig");
 
 const log = std.log.scoped(.server);
 
@@ -74,6 +75,7 @@ pub const Server = struct {
     kuri: ?kuri_mod.Kuri,
     allocator: std.mem.Allocator,
     io: std.Io = undefined,
+    dev_content_server: ?dev_content.DevContentServer = null,
 
     pub fn init(
         allocator: std.mem.Allocator,
@@ -81,13 +83,21 @@ pub const Server = struct {
         router: *const Router,
         watcher: ?*watcher_mod.Watcher,
     ) Server {
-        return .{
+        var server = Server{
             .allocator = allocator,
             .config = config,
             .router = router,
             .watcher = watcher,
             .kuri = null,
+            .dev_content_server = null,
         };
+        
+        // Initialize dev content server in dev mode
+        if (config.dev) {
+            server.dev_content_server = dev_content.DevContentServer.init(allocator, "content");
+        }
+        
+        return server;
     }
 
     pub fn listen(self: *Server) !void {
@@ -104,7 +114,7 @@ pub const Server = struct {
         const io = runtime.io;
         self.io = io;
         const addr = try std.Io.net.IpAddress.parse(self.config.host, self.config.port);
-        var net_server = try addr.listen(io, .{});
+        var net_server = try addr.listen(io, .{ .reuse_address = true });
         defer net_server.deinit(io);
 
         // Signal readiness with actual bound port (supports port=0 for desktop/testing).
@@ -133,6 +143,7 @@ pub const Server = struct {
                 .allocator = self.allocator,
                 .dev = self.config.dev,
                 .verbose = self.config.verbose,
+                .dev_content_server = if (self.dev_content_server) |*dcs| dcs else null,
             };
             // 0.16: Thread.Pool removed; spawn a detached thread per connection.
             const t = std.Thread.spawn(.{}, handleConn, .{ctx}) catch {
@@ -154,6 +165,7 @@ const ConnCtx = struct {
     allocator: std.mem.Allocator,
     dev: bool,
     verbose: bool,
+    dev_content_server: ?*dev_content.DevContentServer,
 };
 
 fn handleConn(ctx: *ConnCtx) void {
@@ -182,7 +194,7 @@ fn handleConn(ctx: *ConnCtx) void {
         _request_start_ns = nanoTimestamp();
         _ttfb_ns = 0;
         const start = _request_start_ns;
-        serveRequest(alloc, &std_req, ctx.router, ctx.watcher, ctx.kuri, ctx.dev, ctx.verbose, ctx.io) catch |err| {
+        serveRequest(alloc, &std_req, ctx.router, ctx.watcher, ctx.kuri, ctx.dev, ctx.verbose, ctx.io, ctx.dev_content_server) catch |err| {
             log.err("serveRequest: {}", .{err});
             if (ctx.dev) {
                 dev_mod.sendErrorOverlay(&std_req, std_req.head.target, err, mer.version) catch {};
@@ -228,6 +240,7 @@ fn serveRequest(
     dev: bool,
     verbose: bool,
     io: std.Io,
+    dev_content_server: ?*dev_content.DevContentServer,
 ) !void {
     _ = verbose;
     const raw_target = std_req.head.target;
@@ -277,6 +290,16 @@ fn serveRequest(
     // Pre-rendered pages from dist/ (SSG).
     if (!dev) {
         if (tryServePrerendered(alloc, std_req, path, io)) |_| return;
+    }
+    
+    // Dev mode: Try to serve markdown content dynamically (bypass compiled routes)
+    if (dev) {
+        if (dev_content_server) |content_server| {
+            if (content_server.tryServe(alloc, path, io)) |response| {
+                try sendResponse(std_req, response);
+                return;
+            }
+        }
     }
 
     // ── Build Request ──────────────────────────────────────────────────────
