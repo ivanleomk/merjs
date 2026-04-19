@@ -64,14 +64,12 @@ pub const DevContentServer = struct {
         else 
             url_path;
         
-        const result = if (rel_path.len == 0) {
+        if (rel_path.len == 0) {
             // Root path -> index.md
-            std.fs.path.join(self.allocator, &.{ self.content_dir, "index.md" })
+            return std.fs.path.join(self.allocator, &.{ self.content_dir, "index.md" }) catch return null;
         } else {
-            std.fs.path.join(self.allocator, &.{ self.content_dir, rel_path, ".md" })
-        } catch return null;
-        
-        return result;
+            return std.fs.path.join(self.allocator, &.{ self.content_dir, rel_path, ".md" }) catch return null;
+        }
     }
     
     fn readFile(self: *DevContentServer, path: []const u8, io: std.Io) ?[]u8 {
