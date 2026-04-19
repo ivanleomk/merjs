@@ -28,7 +28,7 @@ pub fn build(b: *std.Build) void {
     // ── "mer" module (framework public API) ──────────────────────────────────
     const mer_mod = b.addModule("mer", .{
         .root_source_file = b.path("src/mer.zig"),
-        .link_libc = true,
+        // Note: libc linking is target-specific, set per-executable below
     });
     mer_mod.addImport("dhi_model", dhi_model_mod);
     mer_mod.addImport("dhi_validator", dhi_validator_mod);
@@ -159,7 +159,7 @@ pub fn build(b: *std.Build) void {
     const install_worker = b.addInstallFile(worker_wasm.getEmittedBin(), "../examples/site/worker/merjs.wasm");
     const worker_step = b.step("worker", "Compile worker WASM for Cloudflare Workers");
     worker_step.dependOn(&install_worker.step);
-    worker_step.dependOn(&install_grep.step);
+    // Note: grep.wasm build disabled - uses deprecated std.io API
 
     // ── Examples (sgdata, kanban) ────────────────────────────────────────────
     examples.addExamples(b, mer_mod, wasm_target);

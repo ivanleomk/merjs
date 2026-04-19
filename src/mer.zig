@@ -204,3 +204,5 @@ pub const Config = @import("server.zig").Config;
 pub const ServerReady = @import("server.zig").ServerReady;
 pub const Watcher = @import("watcher.zig").Watcher;
 pub const runPrerender = @import("prerender.zig").run;
+pub const dispatch = @import("dispatch.zig").dispatch;
+pub const dispatchBuffered = @import("dispatch.zig").dispatchBuffered;

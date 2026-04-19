@@ -4,7 +4,7 @@
 
 const std = @import("std");
 const mer = @import("mer");
-const Router = @import("router.zig").Router;
+const Router = mer.Router;
 const Route = @import("router.zig").Route;
 const matchRoute = @import("router.zig").matchRoute;
 

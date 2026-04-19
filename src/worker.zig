@@ -9,7 +9,6 @@
 
 const std = @import("std");
 const mer = @import("mer");
-const dispatch_mod = @import("dispatch.zig");
 
 var router: ?mer.Router = null;
 
@@ -47,7 +46,7 @@ export fn collect_fetch_urls(req_ptr: [*]const u8, req_len: u32) [*]const u8 {
     const r = router orelse return "".ptr;
     const req = mer.Request.init(allocator, method, path);
     mer.wasmBeginCollect();
-    _ = dispatch_mod.dispatchBuffered(r, req);
+    _ = mer.dispatchBuffered(r, req);
     last_urls = mer.wasmEndCollect();
     return last_urls.ptr;
 }
@@ -74,7 +73,7 @@ export fn handle(req_ptr: [*]const u8, req_len: u32) ?[*]const u8 {
 
     const r = router orelse return null;
     const req = mer.Request.init(allocator, method, path);
-    const response = dispatch_mod.dispatchBuffered(r, req);
+    const response = mer.dispatchBuffered(r, req);
 
     // Encode response: status_u16 LE | ct_len_u16 LE | content-type | body
     const ct_str = response.content_type.mime();
